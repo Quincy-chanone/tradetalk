@@ -112,17 +112,63 @@
   function toast(message) { const el = $("toast"); el.textContent = message; el.classList.add("show"); clearTimeout(toast.timer); toast.timer = setTimeout(() => el.classList.remove("show"), 2200); }
   function allPhrases() { return [...C.phrases,...state.customPhrases]; }
   function phraseById(id) { return allPhrases().find(item => item.id === canonicalPhraseId(id)); }
+  function qaProducts() { return courseTracks().find(track=>track.id==="industry").chapters; }
+  function qaChapters() { return COURSE_CONTENT.industry.chapters||[]; }
+  function validQaTarget(unit) {
+    return qaProducts().some(product=>product.id===unit?.productId)
+      && qaChapters().some(chapter=>chapter.id===unit?.chapterId);
+  }
+  function selectedQaTarget() {
+    return {productId:$("qaTargetProduct").value,chapterId:$("qaTargetChapter").value};
+  }
+  function refreshQaTargets() {
+    for(const [id,choices,label] of [
+      ["qaTargetProduct",qaProducts(),"使用文件中的产品"],
+      ["qaTargetChapter",qaChapters(),"使用文件中的章节"]
+    ]) {
+      const select=$(id),previous=select.value;
+      select.replaceChildren(new Option(label,""),...choices.map(item=>new Option(item.title||item.name,item.id)));
+      if(choices.some(item=>item.id===previous))select.value=previous;
+    }
+    const count=state.customQaUnits.filter(unit=>!validQaTarget(unit)).length;
+    $("qaRepairButton").disabled=!count;
+    $("qaRepairStatus").textContent=count?`有 ${count} 组历史问答待修复。请选择目标产品和章节。`:"没有待修复的历史问答。";
+  }
+  function updateQaTargets(units,target) {
+    const updatedAt=new Date().toISOString();
+    for(const unit of units) Object.assign(unit,target,{updatedAt});
+    if(units.length)save();
+  }
+  function migrateRailingQaTarget() {
+    const target={productId:"spigot",chapterId:"customer-questions"};
+    if(!validQaTarget(target))return;
+    updateQaTargets(state.customQaUnits.filter(unit=>unit.productId==="railing-post"
+      && unit.chapterId===target.chapterId && !validQaTarget(unit)),target);
+  }
+  function repairQaTargets() {
+    const target=selectedQaTarget();
+    if(!validQaTarget(target)){toast("请先选择有效的目标产品和章节");return;}
+    const units=state.customQaUnits.filter(unit=>!validQaTarget(unit));
+    if(!units.length)return;
+    const labels=["qaTargetProduct","qaTargetChapter"].map(id=>$(id).selectedOptions[0].textContent);
+    const aliases=[...new Set(units.map(unit=>`${unit.productId||"缺少产品"} / ${unit.chapterId||"缺少章节"}`))];
+    if(!confirm(`将 ${units.length} 组待修复问答移至 ${labels.join(" → ")}？\n原归属：${aliases.join("；")}`))return;
+    updateQaTargets(units,target);
+    renderAll();
+    $("qaRepairStatus").textContent=`已修复 ${units.length} 组问答的归属，学习进度已保留。`;
+  }
   function allQaUnits() { return [...(qaContent.units||[]),...(state.customQaUnits||[])]; }
   function qaById(id) { return allQaUnits().find(item=>item.id===id); }
   function qaQuestion(unit) { const alternatives=[unit.customerQuestion,...(unit.variants||[])].filter(Boolean);const reps=Number(state.reviews[unit.id]?.reps||0);return alternatives[reps%alternatives.length]||unit.customerQuestion; }
   function validateQaUnit(unit,index=0) {
-    const errors=[];if(!unit||unit.type!=="qa-unit")errors.push(`第 ${index+1} 组 type 必须为 qa-unit`);if(!String(unit?.id||"").trim())errors.push(`第 ${index+1} 组缺少 id`);if(!unit?.productId||!unit?.chapterId)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少产品或章节`);if(!unit?.customerQuestion?.en||!unit?.customerQuestion?.zh)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少中英客户问题`);if(!Array.isArray(unit?.answer?.en)||!unit.answer.en.length||!Array.isArray(unit?.answer?.zh)||!unit.answer.zh.length)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少中英参考回答`);if(!unit?.productKnowledge)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少产品知识`);return errors;
+    const errors=[];if(!unit||unit.type!=="qa-unit")errors.push(`第 ${index+1} 组 type 必须为 qa-unit`);if(!String(unit?.id||"").trim())errors.push(`第 ${index+1} 组缺少 id`);if(!validQaTarget(unit))errors.push(`${unit?.id||`第 ${index+1} 组`} 的产品或章节无效（${unit?.productId||"空"} / ${unit?.chapterId||"空"}）`);if(!unit?.customerQuestion?.en||!unit?.customerQuestion?.zh)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少中英客户问题`);if(!Array.isArray(unit?.answer?.en)||!unit.answer.en.length||!Array.isArray(unit?.answer?.zh)||!unit.answer.zh.length)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少中英参考回答`);if(!unit?.productKnowledge)errors.push(`${unit?.id||`第 ${index+1} 组`} 缺少产品知识`);return errors;
   }
   function qaDailyPlan() {
     const today=day();if(state.qaDailyPlans[today]?.items?.length)return state.qaDailyPlans[today];
-    const units=allQaUnits(),used=new Set(),items=[];const add=(list,bucket)=>list.forEach(unit=>{if(unit&&!used.has(unit.id)&&items.length<5){used.add(unit.id);items.push({id:unit.id,bucket});}});
+    const units=allQaUnits().filter(validQaTarget),eligible=new Set(units.map(unit=>unit.id)),used=new Set(),items=[];const add=(list,bucket)=>list.forEach(unit=>{if(unit&&eligible.has(unit.id)&&!used.has(unit.id)&&items.length<5){used.add(unit.id);items.push({id:unit.id,bucket});}});
     add(Object.entries(state.reviews).filter(([id,review])=>qaById(id)&&review.due<=today).sort((a,b)=>String(a[1].due).localeCompare(String(b[1].due))).map(([id])=>qaById(id)),"due");
     add(Object.entries(state.reviews).filter(([id,review])=>qaById(id)&&Number(review.errors)>0).sort((a,b)=>Number(b[1].errors)-Number(a[1].errors)).map(([id])=>qaById(id)),"weak");
+    add(units.filter(unit=>unit.importedAt&&!state.itemProgress[unit.id]),"new");
     add(units.filter(unit=>!state.itemProgress[unit.id]),"new");add(units.filter(unit=>state.itemProgress[unit.id]?.status!=="mastered"),"weak");
     const plan={date:today,createdAt:new Date().toISOString(),items,completed:{}};state.qaDailyPlans[today]=plan;save();return plan;
   }
@@ -952,8 +998,9 @@
     try { const data=JSON.parse(await file.text()); if(!["tradetalk.v1","tradetalk.v2"].includes(data.schema)||!data.state) throw new Error(); state=migrateCourseState({...structuredClone(defaultState),...data.state,courseSchemaVersion:data.state.courseSchemaVersion||0});state.settings={...defaultState.settings,...(state.settings||{})};state.generatedCourse={...defaultState.generatedCourse,...(state.generatedCourse||{})};state.knowledgeItems=state.knowledgeItems||[];state.knowledgeItems.forEach(item=>delete item.courseId);state.customPhrases=state.customPhrases||[];state.customQaUnits=state.customQaUnits||[];state.qaDailyPlans=state.qaDailyPlans||{};state.customChapters=state.customChapters||[];state.customChapters.forEach(chapter=>{C.topics[chapter.id]={name:chapter.name||chapter.zh,zh:chapter.zh,icon:chapter.icon||"＋",color:chapter.color||"mint"};});state.knowledgeCourses=[];refreshTopicOptions();save();renderAll();toast("学习记录导入成功"); } catch(_){toast("文件格式不正确，未导入");}
   }
   async function importQaUnits(file){
-    const status=$("qaImportStatus");try{const data=JSON.parse(await file.text());if(data.schema!=="tradetalk.qa.v1"||!Array.isArray(data.units))throw new Error("文件 schema 必须为 tradetalk.qa.v1，且 units 必须为数组");const errors=data.units.flatMap((unit,index)=>validateQaUnit(unit,index));const seen=new Set(allQaUnits().map(unit=>unit.id));const duplicates=[];data.units.forEach(unit=>{if(seen.has(unit.id))duplicates.push(unit.id);seen.add(unit.id);});if(errors.length||duplicates.length){status.textContent=[...errors,...duplicates.map(id=>`ID 重复：${id}`)].join("；");status.classList.add("error");return;}if(!data.units.length)throw new Error("文件中没有问答单元");const preview=data.units.slice(0,5).map(unit=>`${unit.id}｜${unit.knowledgePoint}`).join("\n");if(!confirm(`问答导入预览\n\n共 ${data.units.length} 组\n${preview}${data.units.length>5?"\n…":""}\n\n确认批量导入？`)){status.textContent="已取消导入，现有数据未改变。";return;}const now=new Date().toISOString();state.customQaUnits.push(...data.units.map(unit=>({...unit,importedAt:now,updatedAt:now})));save();renderAll();status.classList.remove("error");status.textContent=`导入成功：${data.units.length} 组；失败 0 组。`;toast(`已导入 ${data.units.length} 组完整问答`);}catch(error){status.textContent=`导入失败：${error.message||"JSON 格式错误"}`;status.classList.add("error");}}
-  function renderAll() { renderToday(); renderPractice(); renderBook(); renderCourses(); renderSources(); renderPhonetics(); renderStats(); }
+    const target=selectedQaTarget();
+    const status=$("qaImportStatus");try{const data=JSON.parse(await file.text());if(data.schema!=="tradetalk.qa.v1"||!Array.isArray(data.units))throw new Error("文件 schema 必须为 tradetalk.qa.v1，且 units 必须为数组");data.units=data.units.map(unit=>unit&&typeof unit==="object"&&!Array.isArray(unit)?{...unit,...(target.productId?{productId:target.productId}:{}),...(target.chapterId?{chapterId:target.chapterId}:{})}:unit);const errors=data.units.flatMap((unit,index)=>validateQaUnit(unit,index));const seen=new Set(allQaUnits().map(unit=>unit.id));const duplicates=[];data.units.forEach(unit=>{if(unit?.id){if(seen.has(unit.id))duplicates.push(unit.id);seen.add(unit.id);}});if(errors.length||duplicates.length){status.textContent=[...errors,...duplicates.map(id=>`ID 重复：${id}`)].join("；");status.classList.add("error");return;}if(!data.units.length)throw new Error("文件中没有问答单元");const preview=data.units.slice(0,5).map(unit=>`${unit.id}｜${unit.knowledgePoint}｜${unit.productId} / ${unit.chapterId}`).join("\n");if(!confirm(`问答导入预览\n\n共 ${data.units.length} 组\n${preview}${data.units.length>5?"\n…":""}\n\n确认批量导入？`)){status.textContent="已取消导入，现有数据未改变。";return;}const now=new Date().toISOString();state.customQaUnits.push(...data.units.map(unit=>({...unit,importedAt:now,updatedAt:now})));save();renderAll();status.classList.remove("error");status.textContent=`导入成功：${data.units.length} 组；失败 0 组。`;toast(`已导入 ${data.units.length} 组完整问答`);}catch(error){status.textContent=`导入失败：${error.message||"JSON 格式错误"}`;status.classList.add("error");}}
+  function renderAll() { migrateRailingQaTarget(); refreshQaTargets(); renderToday(); renderPractice(); renderBook(); renderCourses(); renderSources(); renderPhonetics(); renderStats(); }
 
   document.querySelectorAll("[data-route]").forEach(button => button.addEventListener("click", event => { event.preventDefault(); route(button.dataset.route); }));
   $("collapseSidebar").onclick=()=>setSidebarCollapsed(!state.settings.sidebarCollapsed);
@@ -981,7 +1028,12 @@
   $("openGenerator").onclick = () => { if(state.generatedCourse.topic)$("generatorTopic").value=state.generatedCourse.topic;if(state.generatedCourse.level)$("generatorLevel").value=state.generatedCourse.level;renderGeneratedCourse();$("generatorDialog").showModal(); }; $("generateCourse").onclick = generateCourse; $("startGeneratedCourse").onclick=startGeneratedCourse;
   $("sourceForm").onsubmit = event => { event.preventDefault(); const title=$("sourceName").value.trim();const content=$("sourceExcerpt").value.trim();const rawUrl=$("sourceUrl").value.trim();if(rawUrl&&!safeUrl(rawUrl)){toast("请输入有效的来源网址");return;}const count=commitKnowledge([{library:$("sourceLibrary").value,title,content,sourceUrl:rawUrl,origin:"manual"}]);event.target.reset();toast("已保存，等待审核");if(count)openKnowledgeReview(state.knowledgeItems[0].id); };
   $("materialFile").onchange=event=>importMaterialFile(event.target.files[0]);
-  $("qaUnitFile").onchange=event=>event.target.files[0]&&importQaUnits(event.target.files[0]);
+  $("qaRepairButton").onclick=repairQaTargets;
+  $("qaUnitFile").onchange=event=>{
+    const file=event.target.files[0];
+    event.target.value="";
+    if(file)importQaUnits(file);
+  };
   $("copyMaterialTemplate").onclick=async()=>{const template="场景：询盘确认\n客户问题：你们的玻璃夹适配多厚的玻璃？\n英文：Our glass clamp is suitable for 8 to 12 mm glass.\n中文：我们的玻璃夹适用于 8 至 12 毫米玻璃。\n\n场景：报价沟通\n英文：The price includes standard export packaging.\n中文：价格包含标准出口包装。";try{await navigator.clipboard.writeText(template);toast("推荐格式已复制");}catch(_){toast("浏览器不允许复制，请手动复制示例");}};
   $("batchCollect").onclick=collectBatchMaterials;
   $("collectWebsite").onclick=collectWebsite;
