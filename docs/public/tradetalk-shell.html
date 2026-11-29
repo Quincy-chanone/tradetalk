@@ -207,7 +207,14 @@
         </section>
         <section class="material-import qa-import" aria-labelledby="qaImportTitle">
           <div><span class="tag">STRUCTURED QA</span><h2 id="qaImportTitle">完整问答单元导入</h2><p>独立校验问法、答案和产品知识，不会压缩为普通文本。</p></div>
+          <div class="import-row">
+            <label>目标产品 <select id="qaTargetProduct"></select></label>
+            <label>目标章节 <select id="qaTargetChapter"></select></label>
+          </div>
+          <p class="microcopy">选择目标后，所选归属将应用于文件中的全部问答。</p>
           <div class="import-row"><label class="file-button">选择问答 JSON<input id="qaUnitFile" type="file" accept="application/json"></label><a class="secondary button-link" href="templates/qa-unit-template.json" download>下载 JSON 模板</a></div>
+          <div class="import-row"><button type="button" class="secondary" id="qaRepairButton" disabled>修复待归属问答</button></div>
+          <p id="qaRepairStatus" class="microcopy" role="status"></p>
           <p id="qaImportStatus" class="microcopy" role="status">导入前会检查必填字段和重复 ID，并显示确认预览。</p>
         </section>
 
