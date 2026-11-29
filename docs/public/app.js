@@ -138,12 +138,15 @@
     const updatedAt=new Date().toISOString();
     for(const unit of units) Object.assign(unit,target,{updatedAt});
     if(units.length)save();
+    return units.length;
   }
   function migrateRailingQaTarget() {
     const target={productId:"spigot",chapterId:"customer-questions"};
     if(!validQaTarget(target))return;
-    updateQaTargets(state.customQaUnits.filter(unit=>unit.productId==="railing-post"
+    const migrated=updateQaTargets(state.customQaUnits.filter(unit=>unit.productId==="railing-post"
       && unit.chapterId===target.chapterId && !validQaTarget(unit)),target);
+    const plan=state.qaDailyPlans[day()];
+    if(migrated&&plan&&!Object.keys(plan.completed||{}).length)delete state.qaDailyPlans[day()];
   }
   function repairQaTargets() {
     const target=selectedQaTarget();
